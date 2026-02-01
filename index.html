@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>鑑定録</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.23.6/babel.min.js"></script>
+  <style>
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in {
+      animation: fadeIn 0.3s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+  <div id="root"></div>
+
+  <script type="text/babel" data-type="module" data-presets="react">
+    import React, { useState, useEffect, useMemo } from 'https://esm.sh/react@18.2.0';
+    import { createRoot } from 'https://esm.sh/react-dom@18.2.0/client';
+    import { 
+      BookOpen, Calendar, Search, Plus, Save, Trash2, X, ChevronRight, ChevronDown,
+      Star, Moon, Filter, Edit3, Cloud, Loader2, LogIn, LogOut, User, Lock, Mail, UserPlus, ShieldCheck, HelpCircle, AlertTriangle, ExternalLink, Copy, Check
+    } from 'https://esm.sh/lucide-react@0.263.1';
+
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+    import { 
+      getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, serverTimestamp 
+    } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+    import { 
+      getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail 
+    } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+
+    // ==========================================
+    // ★設定情報（埋め込み済み）★
+    // ==========================================
+    const firebaseConfig = {
+      apiKey: "AIzaSyB55rVMV_nGQOZkOaj3labcKhky0AzdrIM",
+      authDomain: "uranai-app-71baf.firebaseapp.com",
+      projectId: "uranai-app-71baf",
+      storageBucket: "uranai-app-71baf.firebasestorage.app",
+      messagingSenderId: "1057760381860",
+      appId: "1:1057760381860:web:aac71cd4018efc38540f31",
+      measurementId: "G-42X5661HW5"
+    };
+    
+    let app, auth, db;
+    try {
+      app = initializeApp(firebaseConfig);
+      auth = getAuth(app);
+      db = getFirestore(app);
+    } catch (e) {
+      console.error("Firebase Error", e);
+    }
+
+    // --- エラー表示コンポーネント（コピー機能付き） ---
+    const ErrorDisplay = ({ error, context }) => {
+      const [copied, setCopied] = useState(false);
+      const errorText = typeof error === 'object' ? (error.message || error.code || JSON.stringify(error)) : error;
+      const fullReport = `【状況】${context}\n【エラー内容】${errorText}\n【コード】${error.code || 'なし'}`;
+
+      const handleCopy = () => {
+        // iframe環境等でのClipboard API制限を回避するため、execCommandを優先的に試行
+        const textArea = document.createElement("textarea");
+        textArea.value = fullReport;
+        
+        // 画面外に配置
+        textArea.style.position = "fixed";
+        textArea.style.left = "-9999px";
+        textArea.style.top = "0";
+        document.body.appendChild(textArea);
+        
+        textArea.focus();
+        textArea.select();
+        
+        try {
+          const successful = document.execCommand('copy');
+          if (successful) {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+          } else {
+            // 失敗した場合のみClipboard APIを試す（逆のアプローチ）
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+               navigator.clipboard.writeText(fullReport).then(() => {
+                 setCopied(true);
+                 setTimeout(() => setCopied(false), 2000);
+               }).catch(err => console.error('Copy failed', err));
+            }
+          }
+        } catch (err) {
+          console.error('Fallback copy failed', err);
+        }
+        
+        document.body.removeChild(textArea);
+      };
+
+      let hint = "";
+      if (errorText.includes("permission-denied")) {
+        hint = "【推測】Firestoreのルール設定で弾かれています。「テストモード」にするか、ルールを「allow read, write: if request.auth != null;」に書き換えてください。";
+      } else if (errorText.includes("auth/operation-not-allowed")) {
+        hint = "【推測】「メール/パスワード」ログインが無効です。Authentication設定で有効にしてください。";
+      } else if (errorText.includes("auth/user-not-found")) {
+        hint = "【推測】まだ登録されていません。「新規登録」ボタンから登録してください。";
+      }
+
+      return (
+        <div className="bg-red-50 border-l-4 border-red-500 p-4 m-4 rounded shadow-sm animate-fade-in">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="text-red-500 flex-shrink-0 mt-1" />
+            <div className="flex-1 min-w-0">
+              <h3 className="font-bold text-red-800 text-sm mb-1">エラーが発生しました</h3>
+              <p className="text-xs text-red-600 font-mono bg-white p-2 rounded border border-red-100 mb-2 break-all">
+                {errorText}
+              </p>
+              {hint && <p className="text-xs text-red-800 mb-2 font-bold">{hint}</p>}
+              <button 
+                onClick={handleCopy}
+                className={`text-xs flex items-center gap-1 px-3 py-2 rounded font-bold transition ${copied ? 'bg-green-600 text-white' : 'bg-red-600 text-white hover:bg-red-700'}`}
+              >
+                {copied ? <><Check size={14}/> コピーしました</> : <><Copy size={14}/> エラー内容をコピーして相談する</>}
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    // --- ログイン・登録画面 ---
+    const AuthScreen = () => {
+      const [isLoginMode, setIsLoginMode] = useState(true);
+      const [email, setEmail] = useState('');
+      const [password, setPassword] = useState('');
+      const [error, setError] = useState(null);
+      const [loading, setLoading] = useState(false);
+      const [resetSent, setResetSent] = useState(false);
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        setError(null);
+        setLoading(true);
+        try {
+          if (isLoginMode) {
+            await signInWithEmailAndPassword(auth, email, password);
+          } else {
+            await createUserWithEmailAndPassword(auth, email, password);
+          }
+        } catch (err) {
+          console.error(err);
+          let customError = err;
+          // エラーメッセージのカスタマイズ
+          if (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found') {
+             customError = { message: "メールアドレスかパスワードが間違っています。", code: err.code };
+          }
+          setError(customError);
+          setLoading(false);
+        }
+      };
+
+      const handleResetPassword = async () => {
+        if (!email) {
+          setError({ message: "再設定メールを送るため、メールアドレスを入力してください。" });
+          return;
+        }
+        try {
+          await sendPasswordResetEmail(auth, email);
+          setResetSent(true);
+          setError(null);
+          alert("再設定メールを送信しました！");
+        } catch (err) {
+          setError(err);
+        }
+      };
+
+      return (
+        <div className="min-h-screen flex items-center justify-center p-4 bg-indigo-900">
+          <div className="w-full max-w-md bg-white rounded-xl shadow-2xl overflow-hidden animate-fade-in">
+            <div className="p-8">
+              <div className="text-center mb-8">
+                <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-indigo-100 mb-4">
+                  <Moon className="text-indigo-600" size={32} />
+                </div>
+                <h1 className="text-2xl font-bold text-gray-800">鑑定録</h1>
+                <p className="text-gray-500 text-sm mt-2">大切なデータをクラウドに保存</p>
+              </div>
+
+              {/* ログイン・新規登録 切り替えタブ */}
+              <div className="flex bg-gray-100 p-1 rounded-lg mb-6">
+                <button 
+                  onClick={() => { setIsLoginMode(true); setError(null); setResetSent(false); }}
+                  className={`flex-1 py-2 text-sm font-bold rounded-md transition ${isLoginMode ? 'bg-white shadow text-indigo-900' : 'text-gray-500'}`}
+                >
+                  ログイン
+                </button>
+                <button 
+                  onClick={() => { setIsLoginMode(false); setError(null); setResetSent(false); }}
+                  className={`flex-1 py-2 text-sm font-bold rounded-md transition ${!isLoginMode ? 'bg-white shadow text-indigo-900' : 'text-gray-500'}`}
+                >
+                  新規登録
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">メールアドレス</label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-3 text-gray-400" size={18} />
+                    <input 
+                      type="email" 
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
+                      placeholder="name@example.com"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-500 uppercase mb-1">パスワード</label>
+                  <div className="relative">
+                    <Lock className="absolute left-3 top-3 text-gray-400" size={18} />
+                    <input 
+                      type="password" 
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
+                      placeholder="6文字以上"
+                    />
+                  </div>
+                </div>
+
+                {error && <ErrorDisplay error={error} context={isLoginMode ? "ログイン試行" : "新規登録試行"} />}
+                {resetSent && <div className="text-green-600 text-sm bg-green-50 p-3 rounded">再設定メールを送信しました。</div>}
+
+                <button 
+                  type="submit" 
+                  disabled={loading}
+                  className="w-full py-3 bg-indigo-900 text-white rounded-lg font-bold hover:bg-indigo-800 transition flex justify-center items-center gap-2"
+                >
+                  {loading ? <Loader2 className="animate-spin" /> : (isLoginMode ? 'ログインして開始' : 'アカウントを作成')}
+                </button>
+
+                {isLoginMode && (
+                  <div className="text-center mt-4">
+                    <button 
+                      type="button"
+                      onClick={handleResetPassword}
+                      className="text-xs text-gray-500 hover:text-indigo-600 underline flex items-center justify-center gap-1 mx-auto"
+                    >
+                      <HelpCircle size={12}/> パスワードを忘れた場合
+                    </button>
+                  </div>
+                )}
+              </form>
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    // --- メインアプリコンポーネント ---
+    const DateSelect = ({ value, onChange, startYear, endYear, required = false }) => {
+      const currentYear = new Date().getFullYear();
+      const sYear = startYear || 1900;
+      const eYear = endYear || currentYear + 1;
+      const years = []; for (let i = eYear; i >= sYear; i--) years.push(i);
+      const [y, m, d] = value ? value.split('-') : ['', '', ''];
+      const handleChange = (type, val) => {
+        let nextY = type === 'year' ? val : y; let nextM = type === 'month' ? val.padStart(2, '0') : m; let nextD = type === 'day' ? val.padStart(2, '0') : d;
+        if (!y && !m && !d && val && type === 'year') { nextM = '01'; nextD = '01'; }
+        const finalY = nextY || (required ? new Date().getFullYear().toString() : ''); const finalM = nextM || (required ? '01' : '01'); const finalD = nextD || (required ? '01' : '01');
+        if (finalY && finalM && finalD) onChange(`${finalY}-${finalM}-${finalD}`); else if (!finalY) onChange('');
+      };
+      return (
+        <div className="flex gap-2">
+          <div className="relative flex-[3]"><select value={y ? parseInt(y) : ''} onChange={(e) => handleChange('year', e.target.value)} className="w-full p-3 pr-8 border border-gray-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-indigo-500 appearance-none font-medium text-gray-700"><option value="">年</option>{years.map(year => <option key={year} value={year}>{year}年</option>)}</select><ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" /></div>
+          <div className="relative flex-[2]"><select value={m ? parseInt(m) : ''} onChange={(e) => handleChange('month', e.target.value)} className="w-full p-3 pr-8 border border-gray-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-indigo-500 appearance-none font-medium text-gray-700"><option value="">月</option>{[...Array(12)].map((_, i) => <option key={i+1} value={i+1}>{i+1}月</option>)}</select><ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" /></div>
+          <div className="relative flex-[2]"><select value={d ? parseInt(d) : ''} onChange={(e) => handleChange('day', e.target.value)} className="w-full p-3 pr-8 border border-gray-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-indigo-500 appearance-none font-medium text-gray-700"><option value="">日</option>{[...Array(31)].map((_, i) => <option key={i+1} value={i+1}>{i+1}日</option>)}</select><ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" /></div>
+        </div>
+      );
+    };
+
+    const Header = ({ view, setView, user, handleLogout, resetForm, toggleTrashView, showTrash }) => (
+      <header className={`${showTrash ? 'bg-gray-800' : 'bg-indigo-900'} text-white p-4 shadow-lg sticky top-0 z-10 transition-colors duration-300`}>
+        <div className="max-w-3xl mx-auto">
+          <div className="flex justify-between items-start mb-4">
+            <div className="flex items-center gap-2 cursor-pointer" onClick={() => { setView('list'); }}>
+              <Moon className="text-yellow-400" size={24} />
+              <div><h1 className="text-xl font-serif font-bold tracking-wider leading-none">{showTrash ? 'ゴミ箱' : '鑑定録'}</h1><span className="text-[10px] text-indigo-300 flex items-center gap-1"><ShieldCheck size={10} className="text-green-400" /> Secure Cloud</span></div>
+            </div>
+            <button onClick={handleLogout} className="flex items-center gap-2 text-xs bg-indigo-800 hover:bg-indigo-700 py-1.5 px-3 rounded-full transition border border-indigo-700"><User size={14} /><span className="hidden sm:inline text-indigo-100">{user.email}</span><LogOut size={12} /></button>
+          </div>
+          <div className="flex justify-between items-center">
+            <div className="text-xs text-indigo-300"></div>
+            <div className="flex gap-2">
+              {view === 'list' && <button onClick={toggleTrashView} className={`p-2 rounded-full transition-colors ${showTrash ? 'bg-yellow-500 text-gray-900' : 'bg-indigo-800 text-indigo-200 hover:bg-indigo-700'}`} title={showTrash ? "一覧に戻る" : "ゴミ箱を見る"}>{showTrash ? <BookOpen size={20} /> : <Trash2 size={20} />}</button>}
+              {view === 'list' && !showTrash && <button onClick={() => { resetForm(); setView('form'); }} className="bg-yellow-500 hover:bg-yellow-600 text-indigo-900 px-4 py-2 rounded-full flex items-center gap-1 text-sm font-bold transition-colors shadow-md"><Plus size={18} /><span className="hidden sm:inline">新規記録</span></button>}
+            </div>
+          </div>
+        </div>
+      </header>
+    );
+
+    const FormView = ({ formData, setFormData, handleSave, setView, categories }) => (
+      <div className="max-w-2xl mx-auto p-4 animate-fade-in">
+        <div className="bg-white rounded-xl shadow-xl overflow-hidden border border-indigo-100">
+          <div className="bg-indigo-50 p-4 border-b border-indigo-100 flex justify-between items-center">
+            <h2 className="text-lg font-bold text-indigo-900 flex items-center gap-2"><Edit3 size={20} />{formData.id ? '記録を編集' : '新規鑑定を記録'}</h2>
+            <button onClick={() => setView('list')} className="text-gray-500 hover:text-gray-700"><X size={24} /></button>
+          </div>
+          <form onSubmit={handleSave} className="p-6 space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1"><label className="text-xs font-bold text-gray-500 uppercase">お客様のお名前 <span className="text-red-500">*</span></label><input required type="text" value={formData.clientName || ''} onChange={(e) => setFormData({...formData, clientName: e.target.value})} className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none transition bg-white" placeholder="例: 山田 花子" /></div>
+              <div className="space-y-1"><label className="text-xs font-bold text-gray-500 uppercase">お客様の生年月日</label><DateSelect value={formData.clientBirthDate} onChange={(val) => setFormData({...formData, clientBirthDate: val})} startYear={1920} endYear={new Date().getFullYear()} /></div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1"><label className="text-xs font-bold text-gray-500 uppercase">鑑定日</label><DateSelect value={formData.sessionDate} onChange={(val) => setFormData({...formData, sessionDate: val})} startYear={2020} endYear={new Date().getFullYear() + 1} required={true} /></div>
+              <div className="space-y-1"><label className="text-xs font-bold text-gray-500 uppercase">相談カテゴリ</label><div className="relative"><select value={formData.category || '恋愛'} onChange={(e) => setFormData({...formData, category: e.target.value})} className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none bg-white appearance-none">{categories.map(c => <option key={c} value={c}>{c}</option>)}</select><ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" /></div></div>
+            </div>
+            <div className="space-y-1"><label className="text-xs font-bold text-gray-500 uppercase">鑑定結果・アドバイス <span className="text-red-500">*</span></label><textarea required rows={6} value={formData.content || ''} onChange={(e) => setFormData({...formData, content: e.target.value})} className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none resize-y bg-white" placeholder="鑑定結果の詳細、出たカード、アドバイスなどを記入..." /></div>
+            <div className="space-y-1"><label className="text-xs font-bold text-gray-500 uppercase">自分用メモ (非公開)</label><textarea rows={3} value={formData.notes || ''} onChange={(e) => setFormData({...formData, notes: e.target.value})} className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none bg-yellow-50" placeholder="次回への引き継ぎ事項や、お客様の印象など..." /></div>
+            <div className="pt-4 flex gap-3"><button type="button" onClick={() => setView('list')} className="flex-1 py-3 px-4 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium transition">キャンセル</button><button type="submit" className="flex-1 py-3 px-4 bg-indigo-900 text-white rounded-lg hover:bg-indigo-800 font-bold shadow-lg flex justify-center items-center gap-2 transition"><Save size={18} />保存する</button></div>
+          </form>
+        </div>
+      </div>
+    );
+
+    const DetailView = ({ selectedRecord, setView, handleRestore, handlePermanentDelete, handleRepeatSession, handleEdit, handleSoftDelete, setSelectedRecord, records }) => {
+      if (!selectedRecord) return null;
+      const isDeleted = selectedRecord.isDeleted === true;
+      const clientHistory = records.filter(r => r.clientName === selectedRecord.clientName && r.id !== selectedRecord.id && !r.isDeleted).sort((a, b) => new Date(b.sessionDate) - new Date(a.sessionDate));
+      return (
+        <div className="max-w-2xl mx-auto p-4 animate-fade-in">
+          <button onClick={() => setView('list')} className="mb-4 text-indigo-700 flex items-center gap-1 font-medium hover:underline">← {isDeleted ? 'ゴミ箱一覧に戻る' : '一覧に戻る'}</button>
+          <div className={`bg-white rounded-xl shadow-xl overflow-hidden border-t-4 ${isDeleted ? 'border-gray-500' : 'border-indigo-900'}`}>
+            {isDeleted && <div className="bg-gray-100 p-3 text-center text-sm font-bold text-gray-600 border-b border-gray-200"><Archive className="inline-block mr-1" size={16}/>これはゴミ箱に入っているデータです</div>}
+            <div className="p-6 md:p-8">
+              <div className="flex justify-between items-start mb-6">
+                <div>
+                  <span className={`inline-block text-xs px-2 py-1 rounded-full mb-2 font-bold ${isDeleted ? 'bg-gray-200 text-gray-600' : 'bg-indigo-100 text-indigo-800'}`}>{selectedRecord.category}</span>
+                  <h2 className="text-2xl font-bold text-gray-900">{selectedRecord.clientName} 様</h2>
+                  <div className="flex gap-4 text-sm text-gray-500 mt-1"><span className="flex items-center gap-1"><Calendar size={14}/> 鑑定日: {selectedRecord.sessionDate}</span>{selectedRecord.clientBirthDate && <span className="flex items-center gap-1"><Star size={14}/> 生年月日: {selectedRecord.clientBirthDate}</span>}</div>
+                </div>
+                <div className="flex gap-2">
+                  {isDeleted ? (
+                    <><button onClick={() => handleRestore(selectedRecord.id)} className="p-2 text-green-600 hover:bg-green-50 rounded-full transition flex flex-col items-center" title="復元する"><RefreshCcw size={20} /></button><button onClick={() => handlePermanentDelete(selectedRecord.id)} className="p-2 text-red-500 hover:bg-red-50 rounded-full transition flex flex-col items-center" title="完全に削除"><X size={20} /></button></>
+                  ) : (
+                    <><button onClick={() => handleRepeatSession(selectedRecord)} className="p-2 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-full transition" title="この方の新規カルテを作成"><UserPlus size={20} /></button><button onClick={() => handleEdit(selectedRecord)} className="p-2 text-gray-500 hover:bg-gray-100 rounded-full transition" title="編集"><Edit3 size={20} /></button><button onClick={() => handleSoftDelete(selectedRecord.id)} className="p-2 text-red-400 hover:bg-red-50 rounded-full transition" title="ゴミ箱へ移動"><Trash2 size={20} /></button></>
+                  )}
+                </div>
+              </div>
+              <div className="prose max-w-none mb-8"><h3 className="text-lg font-bold text-indigo-900 border-b border-indigo-100 pb-2 mb-3">鑑定結果</h3><div className="whitespace-pre-wrap text-gray-700 leading-relaxed mb-6">{selectedRecord.content}</div>{selectedRecord.notes && <div className="bg-yellow-50 p-4 rounded-lg border border-yellow-100"><h3 className="text-sm font-bold text-yellow-800 mb-2 flex items-center gap-2"><BookOpen size={16} /> メモ (自分用)</h3><div className="whitespace-pre-wrap text-gray-700 text-sm">{selectedRecord.notes}</div></div>}</div>
+              {!isDeleted && clientHistory.length > 0 && (
+                <div className="mt-8 pt-6 border-t border-gray-100"><h3 className="text-sm font-bold text-gray-500 mb-3 flex items-center gap-2"><History size={16} />{selectedRecord.clientName}様の過去の鑑定 ({clientHistory.length}件)</h3><div className="space-y-2">{clientHistory.map(history => (<div key={history.id} onClick={() => setSelectedRecord(history)} className="flex items-center justify-between p-3 rounded-lg bg-gray-50 hover:bg-indigo-50 border border-transparent hover:border-indigo-100 cursor-pointer transition text-sm group"><div className="flex items-center gap-3"><span className="text-indigo-900 font-bold w-24">{history.sessionDate}</span><span className="px-2 py-0.5 bg-white text-gray-600 rounded text-xs border border-gray-200">{history.category}</span><span className="text-gray-500 line-clamp-1 flex-1">{history.content}</span></div><ArrowRight size={14} className="text-gray-300 group-hover:text-indigo-400" /></div>))}</div></div>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    const ListView = ({ filteredRecords, loading, showTrash, handleViewDetail, searchTerm, setSearchTerm, filterCategory, setFilterCategory, categories, filterDate, setFilterDate }) => (
+      <div className="max-w-3xl mx-auto p-4 space-y-6">
+        <div className={`p-4 rounded-lg shadow-sm border space-y-3 ${showTrash ? 'bg-gray-100 border-gray-200' : 'bg-white border-indigo-50'}`}>
+          <div className="relative"><Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={18} /><input type="text" placeholder="名前、内容で検索..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="w-full pl-10 pr-4 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none" /></div>
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-lg border border-gray-200"><Filter size={16} className="text-gray-500" /><select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)} className="bg-transparent text-sm text-gray-700 outline-none"><option value="all">全カテゴリ</option>{categories.map(c => <option key={c} value={c}>{c}</option>)}</select></div>
+            <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-lg border border-gray-200"><Calendar size={16} className="text-gray-500" /><input type="date" value={filterDate} onChange={(e) => setFilterDate(e.target.value)} className="bg-transparent text-sm text-gray-700 outline-none" />{filterDate && <button onClick={() => setFilterDate('')} className="text-gray-400 hover:text-red-500"><X size={14} /></button>}</div>
+          </div>
+          {showTrash && <div className="text-xs text-center text-gray-500 pt-2 font-bold flex items-center justify-center gap-1"><Trash2 size={12}/> ゴミ箱モード表示中</div>}
+        </div>
+        <div className="space-y-3">
+          {loading ? (
+            <div className="text-center py-12 text-gray-400 flex flex-col items-center"><Loader2 className="animate-spin mb-2" /><p>データを読み込んでいます...</p></div>
+          ) : filteredRecords.length === 0 ? (
+            <div className="text-center py-12 text-gray-400">{showTrash ? <><Trash2 size={48} className="mx-auto mb-3 opacity-20" /><p>ゴミ箱は空です</p></> : <><BookOpen size={48} className="mx-auto mb-3 opacity-20" /><p>記録が見つかりません</p></>}</div>
+          ) : (
+            filteredRecords.map(record => (
+              <div key={record.id} onClick={() => handleViewDetail(record)} className={`p-4 rounded-lg shadow-sm border transition cursor-pointer group ${showTrash ? 'bg-gray-50 border-gray-200 hover:border-gray-400' : 'bg-white border-transparent hover:border-indigo-300 hover:shadow-md'}`}>
+                <div className="flex justify-between items-start">
+                  <div>
+                    <div className="flex items-center gap-2 mb-1"><span className={`font-bold text-lg group-hover:text-indigo-900 transition ${showTrash ? 'text-gray-500' : 'text-gray-800'}`}>{record.clientName} <span className="text-xs font-normal opacity-70">様</span></span><span className="text-xs px-2 py-0.5 bg-gray-100 text-gray-600 rounded-full">{record.category}</span></div>
+                    <div className="text-sm text-gray-500 flex items-center gap-3"><span className="flex items-center gap-1"><Calendar size={12} /> {record.sessionDate}</span>{record.clientBirthDate && <span className="flex items-center gap-1"><Star size={12} /> {record.clientBirthDate}生</span>}</div>
+                  </div>
+                  <ChevronRight className="text-gray-300 group-hover:text-indigo-500 transition" />
+                </div>
+                <p className="mt-3 text-gray-600 text-sm line-clamp-2">{record.content}</p>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    );
+
+    function App() {
+      const [user, setUser] = useState(null);
+      const [view, setView] = useState('list');
+      const [showTrash, setShowTrash] = useState(false);
+      const [records, setRecords] = useState([]);
+      const [loading, setLoading] = useState(false);
+      const [selectedRecord, setSelectedRecord] = useState(null);
+      const [error, setError] = useState(null);
+      const [searchTerm, setSearchTerm] = useState('');
+      const [filterDate, setFilterDate] = useState('');
+      const [filterCategory, setFilterCategory] = useState('all');
+      const [formData, setFormData] = useState({ id: null, clientName: '', clientBirthDate: '', sessionDate: new Date().toISOString().split('T')[0], category: '恋愛', tarotCards: '', content: '', notes: '' });
+
+      // ★修正箇所: useMemoを条件付きリターン(if (!user)...)の前に移動しました
+      const filteredRecords = useMemo(() => {
+        return records.filter(record => {
+          const isRecordDeleted = record.isDeleted === true;
+          if (showTrash && !isRecordDeleted) return false;
+          if (!showTrash && isRecordDeleted) return false;
+          return ((record.clientName || '').includes(searchTerm) || (record.content || '').includes(searchTerm) || (record.notes || '').includes(searchTerm)) && (filterDate ? record.sessionDate === filterDate : true) && (filterCategory === 'all' ? true : record.category === filterCategory);
+        }).sort((a, b) => new Date(b.sessionDate) - new Date(a.sessionDate));
+      }, [records, searchTerm, filterDate, filterCategory, showTrash]);
+
+      // 認証状態の監視
+      useEffect(() => {
+        if (!auth) return;
+        const unsubscribe = onAuthStateChanged(auth, (currentUser) => { setUser(currentUser); });
+        return () => unsubscribe();
+      }, []);
+
+      // データ取得
+      useEffect(() => {
+        if (!user || !db) { setRecords([]); return; }
+        setLoading(true);
+        setError(null);
+        
+        const unsubscribe = onSnapshot(collection(db, 'artifacts', 'fortune-log-web', 'users', user.uid, 'records'), 
+          (snapshot) => {
+            setRecords(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+            setLoading(false);
+          },
+          (err) => { 
+            console.error(err); 
+            setLoading(false);
+            if (err.code === 'permission-denied') setError("permission-denied");
+            else if (err.code === 'failed-precondition') setError("failed-precondition");
+            else setError(err.message);
+          }
+        );
+        return () => unsubscribe();
+      }, [user]);
+
+      const handleLogout = () => { if (auth) signOut(auth); };
+
+      // ログインしていない場合はログイン画面を表示
+      if (!user) {
+        return <AuthScreen />;
+      }
+
+      const categories = ['恋愛', '仕事', '人間関係', '金運', '健康', 'その他'];
+
+      const handleSave = async (e) => {
+        e.preventDefault();
+        if (!formData.clientName || !formData.content) return;
+        try {
+          if (formData.id) {
+            await updateDoc(doc(db, 'artifacts', 'fortune-log-web', 'users', user.uid, 'records', formData.id), { ...formData, updatedAt: serverTimestamp() });
+          } else {
+            await addDoc(collection(db, 'artifacts', 'fortune-log-web', 'users', user.uid, 'records'), { ...formData, isDeleted: false, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+          }
+          setView('list'); resetForm();
+        } catch (err) { alert("保存に失敗しました。" + err.message); }
+      };
+
+      const handleSoftDelete = async (id) => { if (window.confirm('この記録をゴミ箱に移動しますか？')) { try { await updateDoc(doc(db, 'artifacts', 'fortune-log-web', 'users', user.uid, 'records', id), { isDeleted: true, deletedAt: serverTimestamp() }); if (selectedRecord?.id === id) { setView('list'); setSelectedRecord(null); } } catch (err) {} } };
+      const handleRestore = async (id) => { try { await updateDoc(doc(db, 'artifacts', 'fortune-log-web', 'users', user.uid, 'records', id), { isDeleted: false, deletedAt: null }); setView('list'); setSelectedRecord(null); } catch (err) {} };
+      const handlePermanentDelete = async (id) => { if (window.confirm('完全に削除しますか？この操作は取り消せません。')) { try { await deleteDoc(doc(db, 'artifacts', 'fortune-log-web', 'users', user.uid, 'records', id)); setView('list'); setSelectedRecord(null); } catch (err) {} } };
+      const resetForm = () => { setFormData({ id: null, clientName: '', clientBirthDate: '', sessionDate: new Date().toISOString().split('T')[0], category: '恋愛', tarotCards: '', content: '', notes: '' }); };
+      const handleEdit = (record) => { setFormData(record); setView('form'); };
+      const handleRepeatSession = (record) => { setFormData({ id: null, clientName: record.clientName, clientBirthDate: record.clientBirthDate, sessionDate: new Date().toISOString().split('T')[0], category: '恋愛', tarotCards: '', content: '', notes: '' }); setView('form'); };
+      const handleViewDetail = (record) => { setSelectedRecord(record); setView('detail'); };
+      const toggleTrashView = () => { setShowTrash(!showTrash); setView('list'); setSelectedRecord(null); };
+
+      return (
+        <div className="min-h-screen bg-slate-50 text-slate-800 font-sans">
+          <Header view={view} setView={setView} user={user} handleLogout={handleLogout} resetForm={resetForm} toggleTrashView={toggleTrashView} showTrash={showTrash} />
+          <main className="pb-20">
+            {error && <ErrorDisplay error={error} context="データ読み込み中" />}
+            {!error && view === 'list' && <ListView filteredRecords={filteredRecords} loading={loading} showTrash={showTrash} handleViewDetail={handleViewDetail} searchTerm={searchTerm} setSearchTerm={setSearchTerm} filterCategory={filterCategory} setFilterCategory={setFilterCategory} categories={categories} filterDate={filterDate} setFilterDate={setFilterDate} />}
+            {!error && view === 'form' && <FormView formData={formData} setFormData={setFormData} handleSave={handleSave} setView={setView} categories={categories} />}
+            {!error && view === 'detail' && <DetailView selectedRecord={selectedRecord} setView={setView} handleRestore={handleRestore} handlePermanentDelete={handlePermanentDelete} handleRepeatSession={handleRepeatSession} handleEdit={handleEdit} handleSoftDelete={handleSoftDelete} setSelectedRecord={setSelectedRecord} records={records} />}
+          </main>
+        </div>
+      );
+    }
+    const root = createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
